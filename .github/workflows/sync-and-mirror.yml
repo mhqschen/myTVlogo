@@ -1,0 +1,53 @@
+name: Sync upstream and mirror to Gitee
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: sync-and-mirror
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Sync main from upstream
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/mytv-android/myTVlogo.git
+          git fetch --no-tags upstream main
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "Fork main already contains upstream main."
+          else
+            git merge --no-edit upstream/main
+            git push origin main
+          fi
+
+      - name: Mirror main to Gitee
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GITEE_REPO: mhqschen/myTVlogo
+        run: |
+          set -euo pipefail
+          auth="$(printf 'mhqschen:%s' "$GITEE_TOKEN" | base64 -w0)"
+          remote="https://gitee.com/${GITEE_REPO}.git"
+          gitee_head="$(git -c http.extraHeader="Authorization: Basic ${auth}" ls-remote "$remote" refs/heads/main | awk '{print $1}')"
+          local_head="$(git rev-parse HEAD)"
+          if [ "$gitee_head" = "$local_head" ]; then
+            echo "Gitee main is already up to date."
+            exit 0
+          fi
+          git -c http.extraHeader="Authorization: Basic ${auth}" push --force "$remote" HEAD:refs/heads/main
