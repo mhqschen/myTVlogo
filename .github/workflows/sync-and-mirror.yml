@@ -44,10 +44,41 @@ jobs:
           set -euo pipefail
           auth="$(printf 'mhqschen:%s' "$GITEE_TOKEN" | base64 -w0)"
           remote="https://gitee.com/${GITEE_REPO}.git"
-          gitee_head="$(git -c http.extraHeader="Authorization: Basic ${auth}" ls-remote "$remote" refs/heads/main | awk '{print $1}')"
+          max_attempts=4
+          delay=10
+
+          gitee_head=""
+          for attempt in $(seq 1 "$max_attempts"); do
+            if gitee_head="$(timeout 90s git -c http.extraHeader="Authorization: Basic ${auth}" ls-remote "$remote" refs/heads/main | awk '{print $1}')" && [ -n "$gitee_head" ]; then
+              break
+            fi
+            gitee_head=""
+            if [ "$attempt" -eq "$max_attempts" ]; then
+              echo "Failed to query Gitee after ${max_attempts} attempts." >&2
+              exit 1
+            fi
+            echo "ls-remote attempt ${attempt}/${max_attempts} failed; retrying in ${delay}s..."
+            sleep "$delay"
+            delay=$((delay * 2))
+          done
+
           local_head="$(git rev-parse HEAD)"
           if [ "$gitee_head" = "$local_head" ]; then
             echo "Gitee main is already up to date."
             exit 0
           fi
-          git -c http.extraHeader="Authorization: Basic ${auth}" push --force "$remote" HEAD:refs/heads/main
+
+          delay=10
+          for attempt in $(seq 1 "$max_attempts"); do
+            if timeout 180s git -c http.extraHeader="Authorization: Basic ${auth}" push --force "$remote" HEAD:refs/heads/main; then
+              echo "Mirrored ${local_head} to Gitee."
+              exit 0
+            fi
+            if [ "$attempt" -eq "$max_attempts" ]; then
+              echo "Failed to push to Gitee after ${max_attempts} attempts." >&2
+              exit 1
+            fi
+            echo "Push attempt ${attempt}/${max_attempts} failed; retrying in ${delay}s..."
+            sleep "$delay"
+            delay=$((delay * 2))
+          done
